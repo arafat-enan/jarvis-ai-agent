@@ -1,13 +1,8 @@
 {
-  "functions": {
-    "app.py": {
-      "runtime": "@vercel/python@4.5.0"
-    }
-  },
   "rewrites": [
     {
       "source": "/(.*)",
-      "destination": "app.py"
+      "destination": "/app.py"
     }
   ]
 }
