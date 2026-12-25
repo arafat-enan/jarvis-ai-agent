@@ -8,42 +8,51 @@ VERIFY_TOKEN = "Jarvis AI"
 PAGE_ACCESS_TOKEN = os.environ.get("PAGE_ACCESS_TOKEN", "")
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "")
 
+# Keeps track of recent message IDs so Meta retries don't burn API quota
+PROCESSED_MIDS = set()
+
+# Tries primary model first, falls back to secondary model if rate-limited
+GEMINI_MODELS = [
+    "gemini-3.8-flash",
+    "gemini-4-hydrogen"
+]
+
+SIGN_OFF = "— Jarvis of Vodra Mart"
+FALLBACK_MESSAGE = f"One of our representatives will contact you shortly.\n\n{SIGN_OFF}"
+
 
 def ask_gemini(user_message):
     if not GEMINI_API_KEY:
-        return "Jarvis AI is online, but GEMINI_API_KEY is missing in Vercel.\n\n— Jarvis from Vodra Mart"
+        print("Missing GEMINI_API_KEY")
+        return FALLBACK_MESSAGE
 
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent?key={GEMINI_API_KEY}"
+    prompt_text = (
+        "You are Jarvis, the official customer support assistant for Vodra Mart. "
+        "Follow these strict rules:\n"
+        "1. Always speak warmly, respectfully, politely, and clearly to customers in the same language they write in (Bengali, Banglish, or English).\n"
+        "2. NEVER invent, guess, or promise any product, price, stock status, or discount.\n"
+        "3. If a customer asks about specific products, prices, or delivery details, politely let them know you are checking with the Vodra Mart team and an admin will share the exact details shortly.\n"
+        "4. Do not add a sign-off at the end because one will be appended automatically.\n\n"
+        f"Customer message: {user_message}"
+    )
+
     payload = {
-        "contents": [
-            {
-                "parts": [
-                    {
-                        "text": (
-                            "You are Jarvis, the official customer support assistant for Vodra Mart. "
-                            "Follow these strict rules:\n"
-                            "1. Always speak warmly, respectfully, politely, and clearly to customers in the same language they write in (Bengali, Banglish, or English).\n"
-                            "2. NEVER invent, guess, or promise any product, price, stock status, or discount.\n"
-                            "3. If a customer asks about specific products, prices, or delivery details, politely let them know you are checking with the Vodra Mart team and an admin will share the exact details shortly.\n"
-                            "4. Do not add a sign-off at the end because one will be appended automatically.\n\n"
-                            f"Customer message: {user_message}"
-                        )
-                    }
-                ]
-            }
-        ]
+        "contents": [{"parts": [{"text": prompt_text}]}]
     }
-    try:
-        res = requests.post(url, json=payload, timeout=15)
-        data = res.json()
-        if "candidates" not in data:
-            print("Gemini API Error Response:", data)
-            return "Sorry, I am having trouble thinking right now. Please try again in a moment.\n\n— Jarvis from Vodra Mart"
-        reply = data["candidates"][0]["content"]["parts"][0]["text"].strip()
-        return f"{reply}\n\n— Jarvis from Vodra Mart"
-    except Exception as e:
-        print("Gemini Exception:", e)
-        return "Sorry, I am having trouble thinking right now. Please try again in a moment.\n\n— Jarvis from Vodra Mart"
+
+    for model in GEMINI_MODELS:
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={GEMINI_API_KEY}"
+        try:
+            res = requests.post(url, json=payload, timeout=15)
+            data = res.json()
+            if "candidates" in data:
+                reply = data["candidates"][0]["content"]["parts"][0]["text"].strip()
+                return f"{reply}\n\n{SIGN_OFF}"
+            print(f"Model {model} error:", data)
+        except Exception as e:
+            print(f"Model {model} exception:", e)
+
+    return FALLBACK_MESSAGE
 
 
 def send_messenger_reply(recipient_id, text):
@@ -123,8 +132,17 @@ def webhook_receive():
             for event in entry.get("messaging", []):
                 sender_id = event.get("sender", {}).get("id")
                 message = event.get("message", {})
+                mid = message.get("mid")
+
                 if message.get("is_echo"):
                     continue
+                if mid and mid in PROCESSED_MIDS:
+                    continue
+                if mid:
+                    PROCESSED_MIDS.add(mid)
+                    if len(PROCESSED_MIDS) > 500:
+                        PROCESSED_MIDS.clear()
+
                 user_text = message.get("text")
                 if sender_id and user_text:
                     ai_reply = ask_gemini(user_text)
