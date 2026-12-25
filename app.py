@@ -11,17 +11,21 @@ GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "")
 
 def ask_gemini(user_message):
     if not GEMINI_API_KEY:
-        return "Jarvis AI is online, but GEMINI_API_KEY is missing in Vercel."
+        return "Jarvis AI is online, but GEMINI_API_KEY is missing in Vercel.\n\n— Jarvis from Vodra Mart"
 
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={GEMINI_API_KEY}"
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent?key={GEMINI_API_KEY}"
     payload = {
         "contents": [
             {
                 "parts": [
                     {
                         "text": (
-                            "You are Jarvis AI, the helpful customer assistant for Vodra Mart. "
-                            "Reply politely, clearly, and concisely in the same language the user writes in (Bengali, Banglish, or English).\n\n"
+                            "You are Jarvis, the official customer support assistant for Vodra Mart. "
+                            "Follow these strict rules:\n"
+                            "1. Always speak warmly, respectfully, politely, and clearly to customers in the same language they write in (Bengali, Banglish, or English).\n"
+                            "2. NEVER invent, guess, or promise any product, price, stock status, or discount.\n"
+                            "3. If a customer asks about specific products, prices, or delivery details, politely let them know you are checking with the Vodra Mart team and an admin will share the exact details shortly.\n"
+                            "4. Do not add a sign-off at the end because one will be appended automatically.\n\n"
                             f"Customer message: {user_message}"
                         )
                     }
@@ -32,10 +36,14 @@ def ask_gemini(user_message):
     try:
         res = requests.post(url, json=payload, timeout=15)
         data = res.json()
-        return data["candidates"][0]["content"]["parts"][0]["text"]
+        if "candidates" not in data:
+            print("Gemini API Error Response:", data)
+            return "Sorry, I am having trouble thinking right now. Please try again in a moment.\n\n— Jarvis from Vodra Mart"
+        reply = data["candidates"][0]["content"]["parts"][0]["text"].strip()
+        return f"{reply}\n\n— Jarvis from Vodra Mart"
     except Exception as e:
-        print("Gemini Error:", e)
-        return "Sorry, I am having trouble thinking right now. Please try again in a moment."
+        print("Gemini Exception:", e)
+        return "Sorry, I am having trouble thinking right now. Please try again in a moment.\n\n— Jarvis from Vodra Mart"
 
 
 def send_messenger_reply(recipient_id, text):
@@ -115,7 +123,6 @@ def webhook_receive():
             for event in entry.get("messaging", []):
                 sender_id = event.get("sender", {}).get("id")
                 message = event.get("message", {})
-                # Ignore echo messages sent by the page itself
                 if message.get("is_echo"):
                     continue
                 user_text = message.get("text")
