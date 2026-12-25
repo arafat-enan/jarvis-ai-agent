@@ -6,19 +6,43 @@ app = Flask(__name__)
 
 VERIFY_TOKEN = "Jarvis AI"
 PAGE_ACCESS_TOKEN = os.environ.get("PAGE_ACCESS_TOKEN", "")
-GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "")
+GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
 
-# Keeps track of recent message IDs so Meta retries don't burn API quota
 PROCESSED_MIDS = set()
 
-# Tries primary model first, falls back to secondary model if rate-limited
-GEMINI_MODELS = [
-    "gemini-3.8-flash",
-    "gemini-4-hydrogen"
-]
-
 SIGN_OFF = "— Jarvis of Vodra Mart"
-FALLBACK_MESSAGE = f"One of our representatives will contact you shortly.\n\n{SIGN_OFF}"
+FALLBACK_MESSAGE = (
+    "Thank you for contacting us, we've received your message. "
+    "One of our representatives will contact you shortly.\n\n"
+    f"{SIGN_OFF}"
+)
+
+
+def get_available_models():
+    """Fetches models that actually support generateContent for this API key."""
+    preferred = [
+        "gemini-2.5-flash",
+        "gemini-2.5-flash-lite",
+        "gemini-3-flash-preview",
+        "gemini-2.0-flash"
+    ]
+    try:
+        url = f"https://generativelanguage.googleapis.com/v1beta/models?key={GEMINI_API_KEY}"
+        res = requests.get(url, timeout=8)
+        data = res.json()
+        valid = []
+        for m in data.get("models", []):
+            if "generateContent" in m.get("supportedGenerationMethods", []):
+                name = m.get("name", "").replace("models/", "")
+                if "flash" in name and "tts" not in name and "image" not in name:
+                    valid.append(name)
+        if valid:
+            # Put preferred models first if they exist in valid list
+            ordered = [m for m in preferred if m in valid] + [m for m in valid if m not in preferred]
+            return ordered[:4]
+    except Exception as e:
+        print("ListModels error:", e)
+    return preferred
 
 
 def ask_gemini(user_message):
@@ -40,7 +64,7 @@ def ask_gemini(user_message):
         "contents": [{"parts": [{"text": prompt_text}]}]
     }
 
-    for model in GEMINI_MODELS:
+    for model in get_available_models():
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={GEMINI_API_KEY}"
         try:
             res = requests.post(url, json=payload, timeout=15)
@@ -78,6 +102,24 @@ def home():
         "status": "ok",
         "message": "Jarvis AI Agent is running on Vercel."
     })
+
+
+@app.get("/debug")
+def debug():
+    """Visit /debug in your browser to see which models work with your key."""
+    if not GEMINI_API_KEY:
+        return jsonify({"ok": False, "error": "GEMINI_API_KEY is missing"}), 500
+    models = get_available_models()
+    test_results = {}
+    for m in models:
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{m}:generateContent?key={GEMINI_API_KEY}"
+        r = requests.post(url, json={"contents": [{"parts": [{"text": "Say hi in 2 words"}]}]}, timeout=10)
+        body = r.json()
+        if "candidates" in body:
+            test_results[m] = "WORKING"
+            break
+        test_results[m] = body.get("error", {}).get("message", str(body))
+    return jsonify({"models_checked": models, "results": test_results})
 
 
 @app.get("/privacy")
