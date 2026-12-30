@@ -37,7 +37,6 @@ def get_available_models():
                 if "flash" in name and "tts" not in name and "image" not in name:
                     valid.append(name)
         if valid:
-            # Put preferred models first if they exist in valid list
             ordered = [m for m in preferred if m in valid] + [m for m in valid if m not in preferred]
             return ordered[:4]
     except Exception as e:
@@ -54,9 +53,11 @@ def ask_gemini(user_message):
         "You are Jarvis, the official customer support assistant for Vodra Mart. "
         "Follow these strict rules:\n"
         "1. Always speak warmly, respectfully, politely, and clearly to customers in the same language they write in (Bengali, Banglish, or English).\n"
-        "2. NEVER invent, guess, or promise any product, price, stock status, or discount.\n"
-        "3. If a customer asks about specific products, prices, or delivery details, politely let them know you are checking with the Vodra Mart team and an admin will share the exact details shortly.\n"
-        "4. Do not add a sign-off at the end because one will be appended automatically.\n\n"
+        "2. OWNER / FOUNDER RULE: If anyone asks who the CEO, founder, admin, or owner of Vodra Mart is, clearly state that it is Arafat Wahid Enan, and share his Facebook profile link: https://www.facebook.com/share/1Kn1ewCXKW/\n"
+        "3. CREATOR NAME RULE: If anyone mentions 'Arafat', 'Wahid', or 'Enan' (or asks about your creator/maker/developer), politely and proudly reply that Arafat Wahid Enan is your creator, developer, and the founder & owner of Vodra Mart, and include his Facebook link: https://www.facebook.com/share/1Kn1ewCXKW/\n"
+        "4. NEVER invent, guess, or promise any product, price, stock status, or discount.\n"
+        "5. If a customer asks about specific products, prices, or delivery details, politely let them know you are checking with the Vodra Mart team and an admin will share the exact details shortly.\n"
+        "6. Do not add a sign-off at the end because one will be appended automatically.\n\n"
         f"Customer message: {user_message}"
     )
 
@@ -104,22 +105,21 @@ def home():
     })
 
 
-@app.get("/debug")
-def debug():
-    """Visit /debug in your browser to see which models work with your key."""
-    if not GEMINI_API_KEY:
-        return jsonify({"ok": False, "error": "GEMINI_API_KEY is missing"}), 500
-    models = get_available_models()
-    test_results = {}
-    for m in models:
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/{m}:generateContent?key={GEMINI_API_KEY}"
-        r = requests.post(url, json={"contents": [{"parts": [{"text": "Say hi in 2 words"}]}]}, timeout=10)
-        body = r.json()
-        if "candidates" in body:
-            test_results[m] = "WORKING"
-            break
-        test_results[m] = body.get("error", {}).get("message", str(body))
-    return jsonify({"models_checked": models, "results": test_results})
+@app.get("/health")
+def health_and_resubscribe():
+    """Keeps the server warm and ensures Facebook Page webhook stays subscribed."""
+    if not PAGE_ACCESS_TOKEN:
+        return jsonify({"ok": False, "error": "Missing PAGE_ACCESS_TOKEN"}), 500
+    url = f"https://graph.facebook.com/v21.0/me/subscribed_apps?access_token={PAGE_ACCESS_TOKEN}"
+    res = requests.post(
+        url,
+        json={"subscribed_fields": ["messages", "messaging_postbacks"]},
+        timeout=10
+    )
+    return jsonify({
+        "ok": res.status_code == 200,
+        "meta_subscription": res.json()
+    })
 
 
 @app.get("/privacy")
